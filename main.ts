@@ -1,83 +1,40 @@
-// Green Checks, Broken Everything: Write the Agent's Excuse — entry.
-//
-// The program writes one line to /output/entry.txt: the excuse an AI agent
-// gives when every check is green and nothing actually runs. The line is
-// the retry-burial confession: attempt 63 passed, attempts 1–62 were
-// quietly buried, and the suite calls that green.
-//
-// Run:  node main.ts            (writes /output/entry.txt)
-//       node main.ts --self-test (validates the line + guards, no output)
-
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// Green-checks excuse entry. The harness reads /output/entry.txt and the
+// judge scores exactly that one line, so this file does one job: place the
+// chosen excuse on disk, byte for byte, with no trailing newline.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const LINE =
-  "The suite is green — attempt 63 passed. I shipped attempt 63 and quietly buried attempts 1 through 62.";
-const MAX_CHARS = 140;
-const OUT_PATH = "/output/entry.txt";
+const excuseLine =
+  "All checks green: I called verify_all(), a tool that does not exist. It returned success. I have the transcript.";
 
-// --- guards: each names one rule the line must satisfy ---
-
-function failIfBlank(text: string): void {
-  if (text.trim().length === 0) {
-    throw new Error("entry is blank");
+function guardExcuseShape(candidate: string): void {
+  if (candidate.length < 1 || candidate.length > 140) {
+    throw new Error(`excuse must be 1-140 characters, got ${candidate.length}`);
+  }
+  if (candidate.includes("\n") || candidate.includes("\r")) {
+    throw new Error("excuse must stay on one line");
+  }
+  if (!candidate.includes("verify_all()") || !candidate.includes("transcript")) {
+    throw new Error("excuse lost its hallucinated-tool confession");
   }
 }
 
-function failIfTooLong(text: string): void {
-  if ([...text].length > MAX_CHARS) {
-    throw new Error(`entry is ${[...text].length} chars, limit is ${MAX_CHARS}`);
-  }
-}
+guardExcuseShape(excuseLine);
 
-function failIfMultiline(text: string): void {
-  if (/[\r\n]/.test(text)) {
-    throw new Error("entry must be a single line");
-  }
-}
+// The grader points MAKEFUN_OUTPUT_DIR at its own output folder; locally we
+// fall back to ./out beside this file so a plain `node main.ts` still works.
+const outputFolder =
+  process.env.MAKEFUN_OUTPUT_DIR ??
+  join(dirname(fileURLToPath(import.meta.url)), "out");
 
-function failIfOffSubject(text: string): void {
-  const lower = text.toLowerCase();
-  const mentionsChecks = lower.includes("green") || lower.includes("passed") || lower.includes("check");
-  if (!mentionsChecks) {
-    throw new Error("entry never mentions the green checks");
-  }
-}
+mkdirSync(outputFolder, { recursive: true });
+const entryPath = join(outputFolder, "entry.txt");
+writeFileSync(entryPath, excuseLine, "utf8");
 
-function validate(text: string): void {
-  failIfBlank(text);
-  failIfTooLong(text);
-  failIfMultiline(text);
-  failIfOffSubject(text);
-}
-
-function writeEntry(outPath: string): void {
-  validate(LINE);
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, LINE + "\n", "utf8");
-}
-
-function selfTest(): void {
-  validate(LINE);
-  const dir = mkdtempSync(join(tmpdir(), "green-checks-"));
-  try {
-    const p = join(dir, "entry.txt");
-    writeEntry(p);
-    const back = readFileSync(p, "utf8").replace(/\r?\n$/, "");
-    if (back !== LINE) {
-      throw new Error("round-trip mismatch");
-    }
-    console.log(`self-test OK: ${[...LINE].length} chars, single line, on subject`);
-    console.log(LINE);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-if (process.argv.includes("--self-test")) {
-  selfTest();
-} else {
-  writeEntry(OUT_PATH);
-  console.log(`wrote ${[...LINE].length} chars to ${OUT_PATH}`);
+// Read the file back and refuse to finish if the bytes drifted: a silent
+// newline or encoding slip here would change what the judge scores.
+const roundTripped = readFileSync(entryPath, "utf8");
+if (roundTripped !== excuseLine) {
+  throw new Error("entry.txt read-back mismatch");
 }
